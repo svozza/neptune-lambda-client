@@ -22,6 +22,11 @@ export async function startFakeGremlin() {
         port,
         upgrades,
         waitForNextUpgrade: () => nextUpgrade,
+        // Destroys the sockets without a close frame, so clients see code 1006,
+        // as when an idle connection is dropped while a Lambda is frozen.
+        dropConnections: () => {
+            for (const client of wss.clients) client.terminate();
+        },
         close: () =>
             new Promise(resolve => {
                 for (const client of wss.clients) client.close(1000, 'shutdown');

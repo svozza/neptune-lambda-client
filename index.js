@@ -63,11 +63,17 @@ export function create(host, port, {useIam = true, protocol = 'wss', partition} 
             console.info(`connection message - ${message}`);
         });
 
+        // Never throw here: this runs as an EventEmitter listener, so a throw is an
+        // uncaught exception that kills the whole Lambda invocation. Drop the dead
+        // connection instead, so the next query() opens a freshly signed one.
         c._client._connection.on('close', (code, message) => {
             console.info(`close - ${code} ${message}`);
             if (code == 1006){
-                console.error('Connection closed prematurely');
-                throw new Error('Connection closed prematurely');
+                console.warn('Connection closed prematurely');
+            }
+            if (conn === c) {
+                conn = null;
+                g = null;
             }
         });
 
@@ -81,18 +87,24 @@ export function create(host, port, {useIam = true, protocol = 'wss', partition} 
 
     return {
         query: async f => {
-            if (conn == null){
-                console.info('Initializing connection')
-                conn = createRemoteConnection();
-                g = createGraphTraversalSource(conn);
-            }
-
             return retry(async (bail, count) => {
+                // Checked on every attempt: the close listener may have dropped the
+                // connection since the last one.
+                if (conn == null){
+                    console.info('Initializing connection')
+                    try {
+                        conn = createRemoteConnection();
+                    } catch (err) {
+                        return bail(err);
+                    }
+                    g = createGraphTraversalSource(conn);
+                }
+
                 return f(g).catch(err => {
                     if(count > 0) console.log('Retry attempt no: ' + count);
                     if (err.message.startsWith('WebSocket is not open')){
                         console.warn('Reopening connection');
-                        conn.close();
+                        if (conn != null) conn.close();
                         conn = createRemoteConnection();
                         g = createGraphTraversalSource(conn);
                         throw err;

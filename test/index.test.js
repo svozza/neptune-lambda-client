@@ -90,6 +90,25 @@ describe('create() / query()', () => {
         });
     });
 
+    it('opens a new connection after the server drops the socket (code 1006)', async () => {
+        const client = createClient();
+        await client.query(async () => 'first');
+        await vi.waitFor(() => expect(server.upgrades.length).toBe(1), { timeout: 2000 });
+
+        const closed = vi.fn();
+        process.on('uncaughtException', closed);
+        onTestFinished(() => process.off('uncaughtException', closed));
+        const info = vi.spyOn(console, 'info');
+        onTestFinished(() => info.mockRestore());
+
+        server.dropConnections();
+        await vi.waitFor(() => expect(info).toHaveBeenCalledWith(expect.stringMatching(/^close - 1006/)), { timeout: 2000 });
+        expect(closed).not.toHaveBeenCalled();
+
+        expect(await client.query(async () => 'second')).toBe('second');
+        await vi.waitFor(() => expect(server.upgrades.length).toBe(2), { timeout: 2000 });
+    });
+
     it('does not retry on unrecoverable errors', async () => {
         const client = createClient();
         let calls = 0;
